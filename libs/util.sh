@@ -16,7 +16,7 @@ function gb::not_empty() {
 # Args:
 #   $1 - Target variable
 function gb::is_num() {
-    [[ ${1:-string} =~ ^-?[0-9\.]*$ ]]
+    [[ ${1:-string} =~ ^-?([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]]
 }
 
 # Check target in array
@@ -59,8 +59,9 @@ function gb::join() {
 #   $1 - String
 #   ...
 function gb::upper() {
+    local message
     for message; do
-        echo "${message}" | tr "[:lower:]" "[:upper:]"
+        printf '%s\n' "$message" | tr "[:lower:]" "[:upper:]"
     done
 }
 
@@ -70,8 +71,9 @@ function gb::upper() {
 #   $1 - String
 #   ...
 function gb::lower() {
+    local message
     for message; do
-        echo "${message}" | tr "[:upper:]" "[:lower:]"
+        printf '%s\n' "$message" | tr "[:upper:]" "[:lower:]"
     done
 }
 
@@ -132,106 +134,49 @@ function gb::compare_version() {
     return 0
 }
 
-# Retry command with delay increased gradually
-#
-# Based on bash-lib:
-# https://github.com/cyberark/bash-lib/tree/master/helpers
-#
-# Retry a command multiple times until it succeeds, with escalating
-# delay between attempts.
-# Delay is 2 * n + random up to 30s, then 30s + random after that.
-# For large numbers of retries the max delay is effectively the retry
-# count in minutes.
-#
-# Args:
-#   $1 - Retries
-#   $1 - Command
-function gb::retry {
-    # Maxiumum amount of fixed delay between attempts
-    # a random value will still be added.
-    local -r max_delay=30
-    local rc
-    local count
-    local retries
-    local delay
-
-    if [[ ${#} -lt 2 ]]; then
-        gb::log::raise "retry usage: retry <retries> <command>"
+# Preserve the historical single shell string form. Multiple arguments
+# are a command and its literal arguments, including any embedded spaces.
+function gb::util::__command() {
+    if (($# == 1)); then
+        eval "$1"
+    else
+        "$@"
     fi
-
-    retries=$1
-    shift
-
-    if ! gb::is_num "${retries}"; then
-        gb::log::raise "Invalid number of retries: ${retries} for command '${*}'".
-    fi
-
-    count=0
-    until eval "$@"; do
-        rc=$?
-        count=$((count + 1))
-        if [ "${count}" -lt "${retries}" ]; then
-            # There are still retries left, calculate delay and notify user.
-            delay=$((2 * count))
-            if [[ "${delay}" -gt "${max_delay}" ]]; then
-                delay=${max_delay}
-            fi
-
-            # Add a random amount to the delay to prevent competing processes
-            # from re-colliding.
-            interval=$((delay + (RANDOM % count)))
-            gb::log::info "'${*}' Retry ${count}/${retries} exited ${rc}, retrying in ${interval} seconds..."
-            sleep ${interval}
-        else
-            gb::log::error "Retry ${count}/${retries} exited ${rc}, no more retries left."
-            gb::err ${rc}
-            return ${rc}
-        fi
-    done
-    return 0
 }
 
-# Retry command with constant delay
-#
-# Args:
-#   $1 - Retries
-#   $2 - Interval (seconds)
-#   $3 - Command
-function gb::retry_with_constant {
-    if [[ ${#} -lt 3 ]]; then
-        gb::log::error "retry usage: retry <retries> <interval (seconds)> <command>"
-    fi
-
-    local retries=$1
+# Run a command up to N times with increasing delay and jitter.
+function gb::retry() {
+    [[ $# -ge 2 && $1 =~ ^[1-9][0-9]*$ && -n $2 ]] || return 2
+    local attempts=$1
     shift
-    local interval=$1
-    shift
+    gb::util::__retry "$attempts" auto "$@"
+}
 
-    local count
-    local rc
+# Run a command up to N times with a fixed, non-negative delay in seconds.
+function gb::retry_with_constant() {
+    [[ $# -ge 3 && $1 =~ ^[1-9][0-9]*$ && -n $3 ]] || return 2
+    gb::is_num "$2" && [[ $2 != -* ]] || return 2
+    gb::util::__retry "$@"
+}
 
-    if ! gb::is_num "${retries}"; then
-        gb::log::error "Invalid number of retries: ${retries} for command '${*}'"
-    fi
-
-    if ! gb::is_num "${interval}"; then
-        gb::log::error "Invalid interval in seconds: ${interval} for command '${*}'"
-    fi
-
-    count=0
-    until eval "$@"; do
+function gb::util::__retry() {
+    local attempts=$1 interval=$2 count=1 rc delay
+    shift 2
+    until gb::util::__command "$@"; do
         rc=$?
-        count=$((count + 1))
-        if [ "${count}" -lt "${retries}" ]; then
-            gb::log::info "'${*}' Retry ${count}/${retries} exited ${rc}, retrying in ${interval} seconds..."
-            sleep "${interval}"
-        else
-            gb::log::error "Retry ${count}/${retries} exited ${rc}, no more retries left."
-            gb::err ${rc}
-            return ${rc}
+        if ((count >= attempts)); then
+            gb::log::error "Attempt $count/$attempts exited $rc, no more retries left."
+            return "$rc"
         fi
+        if [[ $interval == auto ]]; then
+            delay=$(((count > 15 ? 30 : 2 * count) + RANDOM % count))
+        else
+            delay=$interval
+        fi
+        gb::log::info "'$*' attempt $count/$attempts exited $rc, retrying in $delay seconds..."
+        sleep "$delay" || return $?
+        count=$((count + 1))
     done
-    return 0
 }
 
 # Confirm current user is root
@@ -270,20 +215,18 @@ function gb::cmd_exists() {
 # -----------------------------------------------------------------------------
 # File
 
-# Copy the mod of files in src to dst recursively
-#
-# Args:
-#   $1 - src
-#   $2 - dst
-function gb::copy_tree_mod() {
-    gb::not_empty "${1-}"
-    gb::not_empty "${2-}"
-    local src=${1}
-    local dst=${2}
-
-    find "${dst}" -type f -print0 | xargs -0 -I{} sh -c \
-        "chmod --reference=${src}/\"\${1##*${dst}/}\" \"\$1"\" -- {} &>/dev/null || true
-}
+# Copy permissions for matching regular files. Leave unmatched files alone.
+function gb::copy_tree_mod() (
+    [[ -d ${1-} && -d ${2-} ]] || return 2
+    local src=${1%/} dst=${2%/} file ref
+    set -o pipefail
+    find "$dst/" -type f -print0 | while IFS= read -r -d '' file; do
+        ref="$src/${file#"$dst/"}"
+        if [[ -f $ref ]]; then
+            chmod --reference="$ref" -- "$file" || return 1
+        fi
+    done
+)
 
 # Find directories
 #
@@ -291,8 +234,7 @@ function gb::copy_tree_mod() {
 #   $1 - Target
 #   $2 - Ignore hidden (yes or no)
 function gb::find_all_dir() {
-    gb::not_empty "${1-}"
-    gb::not_empty "${2-}"
+    [[ -n ${1-} && -n ${2-} ]] || return 2
 
     if [[ "${2}" == "no" ]]; then
         find "${1}" -type d
@@ -307,38 +249,39 @@ function gb::find_all_dir() {
 #   $1 - src
 #   $2 - dst
 #   $3 - Ignore hidden (yes or no)
-function gb::copy_tree_struct() {
-    gb::not_empty "${1-}"
-    gb::not_empty "${2-}"
-    local src="${1}"
-    local dst="${2}"
-    local src_abspath
-    local new_dirs
-    local ignore_hidden=${3:-no}
-
-    if [ -d "${src}" ]; then
-        src_abspath="$(cd "$(dirname "${src}")" && pwd)"
-        new_dirs=$(cd "${src_abspath}" && gb::find_all_dir "$(basename "${src}")" "${ignore_hidden}")
-        for dir in ${new_dirs[*]}; do
-            mkdir -p "${dst}/${dir}"
-        done
-    else
-        gb::err
+function gb::copy_tree_struct() (
+    [[ -d ${1-} && -n ${2-} ]] || return 2
+    local src dst dir
+    IFS= read -r -d '' src < <(realpath -ez -- "$1") || return 1
+    IFS= read -r -d '' dst < <(realpath -mz -- "$2") || return 1
+    [[ $src != / && $dst/ != "$src/"* ]] || return 2
+    dst="$dst/${src##*/}"
+    [[ $dst != "$src" ]] || return 2
+    CDPATH='' cd -- "$src" || return 1
+    local -a filters=()
+    if [[ ${3:-no} == yes ]]; then
+        filters=(-name '.*' ! -name . -prune -o)
     fi
-}
+    set -o pipefail
+    find . "${filters[@]}" -type d -print0 | while IFS= read -r -d '' dir; do
+        mkdir -p -- "$dst/${dir#./}" || return 1
+    done
+)
 
-# Clean files in target directory by using rsync, faster than rm and find when
-# deleteing huge amount of files, and it is recursive (perl unlink is not)
-#
-# Args:
-#   $1 - Target directory
+# Empty an existing directory without replacing it or changing its permissions.
 function gb::fast_delete() {
-    gb::not_empty "${1-}"
-    local blank="/tmp/blank_$$"
-
-    mkdir "${blank}"
-    rsync -a --delete "${blank}/" "${1}/"
-    rm -rf "${blank}"
+    [[ $# == 1 && -d $1 ]] || return 2
+    local target blank rc=0
+    IFS= read -r -d '' target < <(realpath -ez -- "$1") || return 1
+    [[ -d $target && ! $target -ef / ]] || return 2
+    # The empty source must be outside the tree being emptied.
+    local temp_root
+    IFS= read -r -d '' temp_root < <(realpath -ez -- "${TMPDIR:-/tmp}") || return 1
+    [[ $temp_root/ != "$target/"* ]] || return 2
+    blank=$(mktemp -d -- "$temp_root/gukebox.XXXXXXXX") || return 1
+    rsync -r --delete -- "$blank/" "$target/" || rc=$?
+    rmdir -- "$blank" || { if ((rc == 0)); then rc=1; fi; }
+    return "$rc"
 }
 
 # -----------------------------------------------------------------------------
@@ -357,7 +300,7 @@ function gb::check_bash_version() {
     local target_version=${1-}
     local bash_version
 
-    gb::not_empty "${target_version}"
+    gb::not_empty "${target_version}" || return 2
 
     bash_version="$(gb::get_bash_version)"
     gb::compare_version "${bash_version}" "${target_version}" || {

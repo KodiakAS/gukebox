@@ -1,5 +1,5 @@
-import re
 import os
+import re
 
 
 def test_info(bash):
@@ -49,7 +49,7 @@ def test_raise(bash):
 
 def test_stack(bash):
     case_file = "tests/test_stack.sh"
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 
 func3() {
     gb::log::stack
@@ -82,7 +82,7 @@ func1
 
 def test_stack_skip2(bash):
     case_file = "tests/test_stack.sh"
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 
 func3() {
     gb::log::stack 2
@@ -114,7 +114,7 @@ func1
 def test_error_handler_errexit(bash):
     bash.auto_return_code_error = False
     case_file = "tests/test_error_handler_errexit.sh"
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 
 retuen_error() {
     gb::err 127
@@ -140,7 +140,7 @@ hello
 def test_trace_exit_enabled(bash):
     case_file = "tests/test_trace_exit_enabled.sh"
     bash.auto_return_code_error = False
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 gb::log::trace_exit
 
 retuen_error() {
@@ -167,7 +167,7 @@ hello
 def test_trace_exit_enabled_and_handle_an_errexit(bash):
     case_file = "tests/test_trace_exit_enabled_and_handle_an_errexit.sh"
     bash.auto_return_code_error = False
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 gb::log::trace_exit
 
 retuen_error() {
@@ -195,7 +195,7 @@ hello
 def test_trace_exit_disabled(bash):
     case_file = "tests/test_trace_exit_disabled.sh"
     bash.auto_return_code_error = False
-    case = """source "gukebox.sh"
+    case = """source "gukebox.sh" && gb::enable_strict_mode
 
 retuen_error() {
     exit 255

@@ -1,7 +1,4 @@
-from pathlib import Path
-
 import os
-import shutil
 
 
 def test_not_empty(bash):
@@ -93,38 +90,22 @@ def test_compare_version(bash):
     assert ret == "2"
 
 
-def test_copy_tree_mod(bash):
-    src = "tests/test_copy_tree_mod_src"
-    dst = "tests/test_copy_tree_mod_dst"
-
-    shutil.rmtree(src, ignore_errors=True)
-    shutil.rmtree(dst, ignore_errors=True)
-    os.mkdir(src, 0o755)
-    os.mkdir(f"{src}/sub", 0o755)
-    Path(f"{src}/file1").touch(0o644)
-    Path(f"{src}/file 2").touch(0o644)
-    Path(f"{src}/file99").touch(0o644)
-    Path(f"{src}/sub/file1").touch(0o644)
-
-    os.mkdir(dst, 0o755)
-    os.mkdir(f"{dst}/sub", 0o755)
-    Path(f"{dst}/file1").touch(0o755)
-    Path(f"{dst}/file 2").touch(0o755)
-    Path(f"{dst}/file3").touch(0o755)
-    Path(f"{dst}/sub/file1").touch(0o755)
-
-    bash.send("source ./gukebox.sh")
-    bash.send(f"gb::copy_tree_mod {src} {dst}")
-    assert oct(Path(f"{src}/file1").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{src}/file 2").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{src}/file99").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{src}/sub/file1").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{dst}/file1").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{dst}/file 2").stat().st_mode) == "0o100644"
-    assert oct(Path(f"{dst}/file3").stat().st_mode) == "0o100755"
-    assert oct(Path(f"{dst}/sub/file1").stat().st_mode) == "0o100644"
-    shutil.rmtree(src, ignore_errors=True)
-    shutil.rmtree(dst, ignore_errors=True)
+def test_copy_tree_mod(tmp_path, run_bash):
+    src = tmp_path / "source dir"
+    dst = tmp_path / "dest dir"
+    for base, mode in [(src, 0o644), (dst, 0o755)]:
+        (base / "sub").mkdir(parents=True)
+        for name in ("file", "file 2", "sub/file"):
+            (base / name).touch()
+            (base / name).chmod(mode)
+    extra = dst / "extra"
+    extra.touch()
+    extra.chmod(0o700)
+    result = run_bash('gb::copy_tree_mod "$1" "$2"', src, dst)
+    assert result.returncode == 0, result.stderr
+    for name in ("file", "file 2", "sub/file"):
+        assert (dst / name).stat().st_mode & 0o777 == 0o644
+    assert extra.stat().st_mode & 0o777 == 0o700
 
 
 def test_iam_root(bash):

@@ -14,6 +14,7 @@ function gb::log::__now() {
 function gb::log::__panic() {
     echo "!!! $(gb::log::__now) ${1-}" >&2
     shift
+    local message
     for message; do
         echo "    ${message}" >&2
     done
@@ -22,15 +23,14 @@ function gb::log::__panic() {
 # Handler for when we exit automatically on an error.
 # Borrowed from kubernetes logging script
 function gb::log::__errexit() {
-    local err="${PIPESTATUS[*]}"
+    local code=$? err="${PIPESTATUS[*]}"
 
     # If the shell we are in doesn't have errexit set (common in subshells) then
     # don't dump stacks.
-    set +o | grep -qe "-o errexit" || return
+    [[ $- == *e* ]] || return 0
 
     set +o xtrace
-    local code="${1:-1}"
-    gb::log::error_exit "Error in ${BASH_SOURCE[1]}:${BASH_LINENO[0]}. '${BASH_COMMAND}' exited with status ${err}" "${code}" 1
+    gb::log::error_exit "Error in ${BASH_SOURCE[1]:-bash}:${BASH_LINENO[0]}. '${BASH_COMMAND}' exited with status ${err}" "${code}" 1
 }
 
 # Handler for exit by command.
@@ -38,11 +38,11 @@ function gb::log::__cmdexit() {
     local exit_status=$?
 
     ((exit_status == 0)) || {
-        set +o | grep -qe "-o errexit" || return
+        [[ $- == *e* ]] || return 0
         set +o xtrace
 
         # LINENO in stack frame 1 is always 1 because it has been reseted by bash before trap EXIT
-        gb::log::error_exit "Exit by command '${BASH_COMMAND}' in ${BASH_SOURCE[1]}." "${exit_status}" 1
+        gb::log::error_exit "Exit by command '${BASH_COMMAND}' in ${BASH_SOURCE[1]:-bash}." "${exit_status}" 1
     }
 }
 
@@ -70,8 +70,8 @@ function gb::log::error_exit() {
     local stack_skip="${3:-0}"
     stack_skip=$((stack_skip + 1))
 
-    local source_file=${BASH_SOURCE[${stack_skip}]}
-    local source_line=${BASH_LINENO[$((stack_skip - 1))]}
+    local source_file=${BASH_SOURCE[stack_skip]:-bash}
+    local source_line=${BASH_LINENO[stack_skip - 1]:-0}
     gb::log::__panic "Error in ${source_file}:${source_line}"
     [[ -z ${1-} ]] || {
         echo "  ${1}" >&2
@@ -131,6 +131,7 @@ function gb::log::error() {
 
     echo "$(gb::log::__now)${logger_name}[ERROR] ${1-}" >&2
     shift
+    local message
     for message; do
         echo "    ${message}" >&2
     done
@@ -148,6 +149,7 @@ function gb::log::warning() {
     local logger_name="${LOGGER_NAME-}"
     [[ -z ${logger_name} ]] || logger_name="[${logger_name}]"
 
+    local message
     for message; do
         echo "$(gb::log::__now)${logger_name}[WARN] ${message}"
     done
@@ -165,6 +167,7 @@ function gb::log::info() {
     local logger_name="${LOGGER_NAME-}"
     [[ -z ${logger_name} ]] || logger_name="[${logger_name}]"
 
+    local message
     for message; do
         echo "$(gb::log::__now)${logger_name} ${message}"
     done
@@ -185,6 +188,7 @@ function gb::log::warnlist() {
 
     echo "$(gb::log::__now)${logger_name}[WARN] ${1-}"
     shift
+    local message
     for message; do
         echo "    ${message}"
     done
@@ -205,6 +209,7 @@ function gb::log::infolist() {
 
     echo "$(gb::log::__now)${logger_name} ${1-}"
     shift
+    local message
     for message; do
         echo "    ${message}"
     done

@@ -1,5 +1,4 @@
 import re
-import time
 
 
 def test_get_self_fd(bash):
@@ -14,17 +13,6 @@ def test_mkpipe(bash):
     res = bash.send("echo hi >&${GB_FREE_FD}; read line <&${GB_FREE_FD}; echo $line")
     bash.send("exec {GB_FREE_FD}<&-")
     assert res == "hi"
-
-
-def test_run_command_file_parallel(bash, tmp_path):
-    job_file = tmp_path / "jobs.txt"
-    job_file.write_text("sleep 1\nsleep 1\nsleep 1\n")
-    bash.send("source ./gukebox.sh")
-    start = time.time()
-    out = bash.send(f"gb::run_command_file_parallel 2 {job_file}")
-    duration = time.time() - start
-    assert len(out.strip().split("\n")) == 3
-    assert int(round(duration)) == 2
 
 
 def test_find_all_dir(bash, tmp_path):

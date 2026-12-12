@@ -9,5 +9,8 @@ function gb::git::get_last_tag() {
 }
 
 function gb::git::count_commits_ahead_last_tag() {
-    git describe --long | awk -F "-" '{ print $(NF-1) }'
+    local description
+    description=$(git describe --long) || return $?
+    description=${description%-*}
+    printf '%s\n' "${description##*-}"
 }
